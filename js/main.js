@@ -3,12 +3,12 @@ let board = null;
 let game = new Chess();
 let currentPuzzle = null;
 let moveIndex = 0;
-let userRating = 650;
+let userRating = 400;
 let puzzlesSolved = 0;
 let hintShown = false;
 let hintSquare = null;
 let premove = null;
-let oldRating = 650;
+let oldRating = 400;
 
 // Add variable to track current puzzle index
 let currentPuzzleIndex = 0;
@@ -35,7 +35,7 @@ let currentPuzzleFailures = [];  // Track all rating changes for the current puz
 const HINT_PENALTY = 5;
 
 // Constants
-const DEFAULT_RATING = 650;
+const DEFAULT_RATING = 400;
 const RATING_RANGE = 200;
 const SUCCESS_POINTS = 10;
 const FAILURE_POINTS = 5;
@@ -211,21 +211,38 @@ function loadUserData() {
         console.warn('Local storage is not available. Progress will not be saved.');
         return [];
     }
-    
-    const savedRating = localStorage.getItem('chessUserRating');
+
+    // Check URL for rating parameter (from Chrome extension)
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlRating = urlParams.get('rating');
+    if (urlRating) {
+        const parsedRating = parseInt(urlRating);
+        if (!isNaN(parsedRating) && parsedRating >= MIN_RATING && parsedRating <= MAX_RATING) {
+            userRating = parsedRating;
+            // Save to localStorage so it persists
+            localStorage.setItem('chessUserRating', userRating.toString());
+        }
+    } else {
+        // Load from localStorage if not in URL
+        const savedRating = localStorage.getItem('chessUserRating');
+        if (savedRating) {
+            userRating = parseInt(savedRating);
+        }
+    }
+
+    // Update display with data-rating attribute for extension
+    const ratingElement = document.getElementById('user-rating');
+    ratingElement.textContent = userRating;
+    ratingElement.setAttribute('data-rating', userRating);
+
     const savedPuzzlesSolved = localStorage.getItem('chessPuzzlesSolved');
     const completedPuzzles = JSON.parse(localStorage.getItem('chessCompletedPuzzles') || '[]');
-    
-    if (savedRating) {
-        userRating = parseInt(savedRating);
-        document.getElementById('user-rating').textContent = userRating;
-    }
-    
+
     if (savedPuzzlesSolved) {
         puzzlesSolved = parseInt(savedPuzzlesSolved);
         document.getElementById('puzzles-solved').textContent = puzzlesSolved;
     }
-    
+
     return completedPuzzles;
 }
 
@@ -521,10 +538,14 @@ function updateRating(puzzleRating, success) {
     
     let ratingChange = 0;
     if (success) {
-        ratingChange = SUCCESS_POINTS + (puzzleRating > userRating ? ratingModifier : 0);
+        // Cap modifier at 5 points to prevent inflation
+        const cappedModifier = Math.min(ratingModifier, 5);
+        ratingChange = SUCCESS_POINTS + (puzzleRating > userRating ? cappedModifier : 0);
         userRating += ratingChange;
     } else {
-        ratingChange = -(FAILURE_POINTS + (puzzleRating < userRating ? ratingModifier : 0));
+        // Cap modifier at 5 points for consistency
+        const cappedModifier = Math.min(ratingModifier, 5);
+        ratingChange = -(FAILURE_POINTS + (puzzleRating < userRating ? cappedModifier : 0));
         userRating += ratingChange;
         
         // Show the failure indicator
@@ -563,11 +584,11 @@ function animateRating(start, end, change) {
     const duration = 1000; // 1 second animation
     const startTime = performance.now();
     const ratingElement = document.getElementById('user-rating');
-    
+
     // Remove any existing rating change indicators
     const existingIndicators = ratingElement.querySelectorAll('.rating-change-indicator');
     existingIndicators.forEach(indicator => indicator.remove());
-    
+
     // Create and add temporary rating change indicator
     const changeIndicator = document.createElement('span');
     changeIndicator.className = 'rating-change-indicator';
@@ -577,18 +598,21 @@ function animateRating(start, end, change) {
     changeIndicator.style.opacity = '1';
     changeIndicator.textContent = `${change > 0 ? '+' : ''}${change}`;
     ratingElement.appendChild(changeIndicator);
-    
+
     function updateRating(currentTime) {
         const elapsed = currentTime - startTime;
         const progress = Math.min(elapsed / duration, 1);
-        
+
         // Easing function for smooth animation
         const easeOutQuad = t => t * (2 - t);
         const easedProgress = easeOutQuad(progress);
-        
+
         const currentValue = Math.round(start + (end - start) * easedProgress);
         ratingElement.childNodes[0].textContent = currentValue;
-        
+
+        // Update data-rating attribute for Chrome extension
+        ratingElement.setAttribute('data-rating', currentValue);
+
         // Fade out the change indicator
         if (progress < 1) {
             changeIndicator.style.opacity = (1 - progress).toString();
@@ -598,7 +622,7 @@ function animateRating(start, end, change) {
             changeIndicator.style.opacity = '0.7';
         }
     }
-    
+
     requestAnimationFrame(updateRating);
 }
 

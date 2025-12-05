@@ -1189,16 +1189,14 @@ function playFirstMoves() {
     
     // Calculate how many initial moves to play automatically
     if (colorPreference === 'white') {
-        // For white, play black's moves automatically (even indices)
-        const firstWhiteMoveIndex = 0; // First white move (index 0)
-        movesToPlay = Math.min(moveList.length, Math.max(1, firstWhiteMoveIndex));
+        // For white, start from the beginning - user plays white's moves
+        movesToPlay = 0;
     } else if (colorPreference === 'black') {
-        // For black, play white's opening moves automatically (odd indices)
-        const firstBlackMoveIndex = 1; // First black move (index 1)
-        movesToPlay = Math.min(moveList.length, Math.max(1, firstBlackMoveIndex));
+        // For black, play white's first move automatically
+        movesToPlay = Math.min(moveList.length, 1);
     } else {
-        // For 'both' colors, play first two moves automatically
-        movesToPlay = Math.min(moveList.length, 0); // Start with user's move immediately
+        // For 'both' colors, start from the beginning - user plays all moves
+        movesToPlay = 0;
     }
     
     // Always hide choice buttons initially
@@ -1883,7 +1881,8 @@ function completeLine() {
 // Get an incorrect move for the learning options
 function getIncorrectMove(correctMove) {
     // First check if we have cached incorrect moves for this position
-    const positionKey = game.fen();
+    // Use a composite key to avoid cache collisions when same FEN appears at different move indices
+    const positionKey = `${game.fen()}|${currentMoveIndex}`;
     console.log('Checking cache for position:', positionKey);
     
     if (lineCache.incorrectMoves[positionKey]) {
@@ -1940,8 +1939,16 @@ function getIncorrectMove(correctMove) {
         console.log('Cached random legal move for position:', positionKey);
         return move;
     }
-    
-    // Fallback (shouldn't happen)
+
+    // Final fallback: generate any legal move from current position
+    const fallbackGame = new Chess(game.fen());
+    const allLegalMoves = fallbackGame.moves({ verbose: true });
+    if (allLegalMoves.length > 0) {
+        const randomMove = allLegalMoves[Math.floor(Math.random() * allLegalMoves.length)];
+        return randomMove.from + randomMove.to;
+    }
+
+    // Absolute last resort (game over or invalid position)
     return 'e2e4';
 }
 
@@ -2598,8 +2605,8 @@ function findMatchingLines() {
     
     // Search through all openings
     for (const openingName in allOpenings) {
-        // Stop if we hit a different opening name
-        if (openingName !== currentOpening) break;
+        // Skip if this is a different opening name
+        if (openingName !== currentOpening) continue;
         
         const opening = allOpenings[openingName];
         
