@@ -9,53 +9,31 @@ let game = new Chess();
 let currentOpening = null;
 let currentVariation = null;
 let currentLine = null;
-let currentMoveIndex = 0;
 let allOpenings = {};
+let moveSound = new Audio('Sounds/Move.MP3');
+let errorSound = new Audio('Sounds/Error.MP3');
+let colorPreference = 'both';
+let descriptions = {};
+
+// New Learning System Variables
+let learningPhase = 'idle'; // 'demonstration', 'waiting', 'reenactment', 'idle'
+let movesToReenact = 2; // Start with 2 moves
+let currentMoveIndex = 0; // Current position in reenactment
+let errorCount = 0; // Errors on current move
+let openingMoves = []; // Parsed moves of current opening
+let messageTimeout = null;
+
+// User Progress
 let userProgress = {
-    learnedMoves: {},
     completedLines: {},
     currentOpening: null,
     currentVariation: null,
     currentLine: null,
-    currentMoveIndex: 0, // Added to track the exact move the user was at
-    reviewMoves: [], // Moves that need to be reviewed
-    reviewedMoves: {}, // Tracks which moves have been successfully reviewed
-    moveCompletionCounts: {},
-    moveAttempts: {} // Track all attempts, not just completions
+    movesReached: {} // Track how far user got in each opening
 };
-let moveSound = new Audio('Sounds/Move.MP3');
-let errorSound = new Audio('Sounds/Error.MP3'); // Added error sound
-let colorPreference = 'both'; // Default to both colors
-let currentColor = 'both';
-let learnMode = 'practice';
-let userMoves = [];
-let movePaths = {};
-let totalMovesInOpening = 0;
-let currentOpeningMoves = [];
-let moveChoices = [];
-let moveHistory = [];
-let activeHighlights = [];
-let moveArrows = [];
-let moveColors = {
-    optionA: '#4e7ab5', // Blue
-    optionB: '#b5764e'  // Orange
-};
-let descriptions = {}; // Store opening descriptions
-let inReviewMode = false; // Whether we're reviewing previously learned moves
-let movesSinceLastReview = 0; // Count new moves since last review
-let currentReviewMoves = []; // Current moves being reviewed
-let currentReviewIndex = 0; // Index in the review moves
 
-// DOM Elements - Initialize after DOM is loaded
+// DOM Elements
 let elements = {};
-
-// Cache for storing the current line being studied and its variations
-let lineCache = {
-    currentLine: null,
-    variations: {}, // Stores variations of the current line
-    incorrectMoves: {}, // Stores incorrect moves for each position
-    lastUpdated: null
-};
 
 // Initialize the system
 document.addEventListener('DOMContentLoaded', async () => {
@@ -380,26 +358,15 @@ function loadUserProgress() {
     if (savedProgress) {
         try {
             userProgress = JSON.parse(savedProgress);
-            
-            // Ensure required properties exist in case of incomplete saved data
-            userProgress.learnedMoves = userProgress.learnedMoves || {};
+
+            // Ensure required properties exist
             userProgress.completedLines = userProgress.completedLines || {};
-            userProgress.masteredOpenings = userProgress.masteredOpenings || [];
+            userProgress.movesReached = userProgress.movesReached || {};
             userProgress.colorPreference = userProgress.colorPreference || 'both';
-            userProgress.reviewMoves = userProgress.reviewMoves || [];
-            userProgress.reviewedMoves = userProgress.reviewedMoves || {};
-            userProgress.moveCompletionCounts = userProgress.moveCompletionCounts || {};
-            userProgress.moveAttempts = userProgress.moveAttempts || {};
-            
-            // Load global state variables
-            inReviewMode = userProgress.inReviewMode || false;
-            currentReviewMoves = userProgress.currentReviewMoves || [];
-            currentReviewIndex = userProgress.currentReviewIndex || 0;
-            movesSinceLastReview = userProgress.movesSinceLastReview || 0;
-            
+
             // Load color preference
             colorPreference = userProgress.colorPreference;
-            
+
             // Update color preference UI
             setTimeout(() => {
                 const colorOptions = document.querySelectorAll('input[name="color"]');
@@ -446,29 +413,14 @@ function saveUserProgress() {
     userProgress.currentOpening = currentOpening;
     userProgress.currentVariation = currentVariation;
     userProgress.currentLine = currentLine;
-    userProgress.currentMoveIndex = currentMoveIndex; // Save the current move index
-    userProgress.inReviewMode = inReviewMode;
-    userProgress.currentReviewMoves = currentReviewMoves;
-    userProgress.currentReviewIndex = currentReviewIndex;
-    userProgress.movesSinceLastReview = movesSinceLastReview;
     userProgress.lastVisit = new Date().toString();
-    userProgress.currentPosition = game.fen(); // Save current board position
-    
-    // Ensure moveCompletionCounts exists
-    userProgress.moveCompletionCounts = userProgress.moveCompletionCounts || {};
-    
-    // Ensure moveAttempts exists
-    userProgress.moveAttempts = userProgress.moveAttempts || {};
-        
+    userProgress.colorPreference = colorPreference;
+
     localStorage.setItem('chessOpeningsProgress', JSON.stringify(userProgress));
 }
 
 // Set up event listeners
 function setupEventListeners() {
-    // Move choice buttons
-    elements.choiceA.addEventListener('click', () => handleMoveChoice('A'));
-    elements.choiceB.addEventListener('click', () => handleMoveChoice('B'));
-    
     // Modal opening buttons
     elements.openingLibraryBtn.addEventListener('click', openOpeningLibraryModal);
     
@@ -535,69 +487,26 @@ function loadSavedOpening() {
         console.log('No saved opening found, starting fresh');
         return;
     }
-    
-    // Initialize the cache with the current opening's variations
-    lineCache = {
-        currentLine: userProgress.currentLine,
-        variations: {},
-        incorrectMoves: {},
-        lastUpdated: new Date()
-    };
-    
-    // Store variations of the current line
-    const opening = allOpenings[userProgress.currentOpening];
-    if (opening) {
-        // Store main line
-        lineCache.variations['Main Line'] = {
-            moves: opening.moves,
-            evaluation: opening.evaluation
-        };
-        
-        // Store other variations
-        if (opening.variations) {
-            for (const [varName, varData] of Object.entries(opening.variations)) {
-                lineCache.variations[varName] = {
-                    moves: varData.moves,
-                    evaluation: varData.evaluation
-                };
-            }
-        }
-    }
-    
-    console.log('Line cache initialized in loadSavedOpening:', lineCache);
-    
+
     // Set the current opening and variation
     currentOpening = userProgress.currentOpening;
     currentVariation = userProgress.currentVariation;
     currentLine = userProgress.currentLine;
-    
+
     // Update the UI to show the current opening
     elements.currentOpeningName.textContent = currentOpening;
     elements.currentVariation.textContent = currentVariation || 'Main Line';
-    
+
     // Update the current opening display in the library modal
     if (elements.currentOpeningDisplay) {
-        const displayText = currentVariation ? 
-            `${currentOpening}: ${currentVariation}` : 
+        const displayText = currentVariation ?
+            `${currentOpening}: ${currentVariation}` :
             `${currentOpening}: Main Line`;
         elements.currentOpeningDisplay.textContent = displayText;
     }
-    
-    // If we have a saved position, restore it
-    if (userProgress.currentPosition) {
-        game = new Chess();
-        game.load(userProgress.currentPosition);
-        board.position(game.fen());
-        
-        // Update move history and prepare next move
-        updateMoveHistory();
-        prepareNextMoveChoices();
-    } else if (typeof userProgress.currentMoveIndex === 'number') {
-        // Fallback to old method if no saved position
-        startLearningSession(userProgress.currentMoveIndex);
-    } else {
-        startLearningSession(0);
-    }
+
+    // Start the learning session (will resume from saved progress)
+    startLearningSession();
 }
 
 // Open the opening selection modal
@@ -1080,105 +989,191 @@ function openVariationSelectionModal(openingName) {
 }
 
 // Start the learning session for the current opening/variation
-function startLearningSession(savedMoveIndex = 0, nextMoveOptions = null) {
+function startLearningSession() {
     if (!currentOpening || !currentLine) {
         console.error('No opening or line selected');
         return;
     }
-    
-    // Reset cache when starting new session
-    lineCache = {
-        currentLine: currentLine,
-        variations: {},
-        incorrectMoves: {},
-        lastUpdated: new Date()
-    };
-    
-    // Store variations of the current line
-    const opening = allOpenings[currentOpening];
-    if (opening) {
-        // Store main line
-        lineCache.variations['Main Line'] = {
-            moves: opening.moves,
-            evaluation: opening.evaluation
-        };
-        
-        // Store other variations
-        if (opening.variations) {
-            for (const [varName, varData] of Object.entries(opening.variations)) {
-                lineCache.variations[varName] = {
-                    moves: varData.moves,
-                    evaluation: varData.evaluation
-                };
-            }
-        }
-    }
-    
-    // Log the cache after initialization
-    console.log('Line cache initialized:', lineCache);
-    
+
     // Update display
     elements.currentOpeningName.textContent = currentOpening;
     elements.currentVariation.textContent = currentVariation || 'Main Line';
-    
-    // Update the current opening display in the library modal
+
     if (elements.currentOpeningDisplay) {
-        const displayText = currentVariation ? 
-            `${currentOpening}: ${currentVariation}` : 
+        const displayText = currentVariation ?
+            `${currentOpening}: ${currentVariation}` :
             `${currentOpening}: Main Line`;
         elements.currentOpeningDisplay.textContent = displayText;
     }
-    
-    // If we have a saved position in userProgress, use that
-    if (userProgress.currentPosition && savedMoveIndex > 0) {
-        game = new Chess();
-        game.load(userProgress.currentPosition);
-        board.position(game.fen());
-        currentMoveIndex = savedMoveIndex;
-        
-        // Update move history and prepare next move
-        updateMoveHistory();
-        prepareNextMoveChoices();
+
+    // Hide move choice buttons (they're not used in new system)
+    if (elements.choiceA && elements.choiceA.parentElement) {
+        elements.choiceA.parentElement.parentElement.style.display = 'none';
+    }
+
+    // Parse moves for the opening
+    openingMoves = parseMoves(currentLine);
+
+    // Check if we have saved progress for this opening
+    const progressKey = `${currentOpening}:${currentVariation || 'Main Line'}`;
+    const savedProgress = userProgress.movesReached[progressKey] || 0;
+
+    // Start from saved progress or beginning
+    movesToReenact = Math.max(2, savedProgress);
+
+    // Start the demonstration phase
+    startDemonstrationPhase();
+}
+
+// Demonstration Phase: Show moves automatically
+function startDemonstrationPhase() {
+    learningPhase = 'demonstration';
+    currentMoveIndex = 0;
+
+    // Reset board
+    game = new Chess();
+    board.position(game.fen(), false);
+
+    // Show message
+    const numMoves = Math.min(movesToReenact, openingMoves.length);
+    showMessage(`Watch: Playing ${numMoves} move${numMoves > 1 ? 's' : ''}...`);
+    updateMoveHistory();
+
+    // Play moves with delays
+    playDemonstrationMoves(0);
+}
+
+// Play demonstration moves recursively with delays
+function playDemonstrationMoves(index) {
+    if (index >= movesToReenact || index >= openingMoves.length) {
+        // Demonstration complete, wait then start reenactment
+        learningPhase = 'waiting';
+        setTimeout(() => {
+            startReenactmentPhase();
+        }, 2000);
         return;
     }
-    
-    // Otherwise, reset board and replay moves
-    game = new Chess();
-    board.position(game.fen());
-    
-    // If we have a saved position, restore to that move
-    if (savedMoveIndex > 0) {
-        const moveList = parseMoves(currentLine);
-        console.log(`Restoring to saved position at move index ${savedMoveIndex}`);
-        
-        // Play all moves up to the saved position
-        for (let i = 0; i < savedMoveIndex && i < moveList.length; i++) {
-            try {
-                const moveResult = game.move(moveList[i]);
-                if (!moveResult) {
-                    console.error(`Failed to make move ${moveList[i]} at index ${i}`);
-                }
-            } catch (e) {
-                console.error(`Error making move ${moveList[i]} at index ${i}:`, e);
-            }
+
+    setTimeout(() => {
+        const move = openingMoves[index];
+        const result = game.move(move);
+
+        if (result) {
+            board.position(game.fen(), true);
+            moveSound.play();
+            currentMoveIndex = index + 1;
+            updateMoveHistory();
+
+            // Play next move
+            playDemonstrationMoves(index + 1);
+        } else {
+            console.error('Failed to play demonstration move:', move);
         }
-        
-        currentMoveIndex = savedMoveIndex;
-        board.position(game.fen());
-        console.log(`Position restored. FEN: ${game.fen()}`);
-    } else {
-        currentMoveIndex = 0;
-    }
-    
-    // Update move history
+    }, 500);
+}
+
+// Reenactment Phase: User must replay the moves
+function startReenactmentPhase() {
+    learningPhase = 'reenactment';
+    currentMoveIndex = 0;
+    errorCount = 0;
+
+    // Reset board
+    game = new Chess();
+    board.position(game.fen(), false);
+
+    // Show message
+    const numMoves = Math.min(movesToReenact, openingMoves.length);
+    showMessage(`Your turn: Reenact ${numMoves} move${numMoves > 1 ? 's' : ''}!`);
     updateMoveHistory();
-    
-    // If resuming from a saved position, go directly to move choices
-    if (savedMoveIndex > 0) {
-        prepareNextMoveChoices();
+}
+
+// Handle correct move during reenactment
+function handleCorrectMove() {
+    currentMoveIndex++;
+    errorCount = 0;
+    updateMoveHistory();
+
+    // Check if reenactment is complete
+    if (currentMoveIndex >= movesToReenact || currentMoveIndex >= openingMoves.length) {
+        completeReenactment();
     } else {
-        // Otherwise play the first few moves based on color preference
-        playFirstMoves();
+        showMessage(`Correct! ${currentMoveIndex}/${Math.min(movesToReenact, openingMoves.length)} moves`);
+    }
+}
+
+// Handle incorrect move during reenactment
+function handleIncorrectMove() {
+    errorCount++;
+    showMessage(`Incorrect! Attempt ${errorCount}/3`);
+
+    // After 3 errors, show the correct move
+    if (errorCount >= 3) {
+        showCorrectMove();
+    }
+}
+
+// Show the correct move automatically after 3 failures
+function showCorrectMove() {
+    learningPhase = 'demonstration';
+
+    showMessage('Showing correct move...');
+
+    setTimeout(() => {
+        const move = openingMoves[currentMoveIndex];
+        const result = game.move(move);
+
+        if (result) {
+            board.position(game.fen(), true);
+            moveSound.play();
+            currentMoveIndex++;
+            errorCount = 0;
+            updateMoveHistory();
+
+            setTimeout(() => {
+                // Check if done
+                if (currentMoveIndex >= movesToReenact || currentMoveIndex >= openingMoves.length) {
+                    completeReenactment();
+                } else {
+                    learningPhase = 'reenactment';
+                    showMessage('Continue with the next move...');
+                }
+            }, 1000);
+        }
+    }, 1000);
+}
+
+// Complete the reenactment phase
+function completeReenactment() {
+    learningPhase = 'idle';
+
+    // Check if opening is complete
+    if (movesToReenact >= openingMoves.length) {
+        // Opening complete!
+        showMessage('Opening complete! Well done!');
+
+        const progressKey = `${currentOpening}:${currentVariation || 'Main Line'}`;
+        userProgress.completedLines[progressKey] = true;
+        userProgress.movesReached[progressKey] = openingMoves.length;
+        saveUserProgress();
+
+        // Show completion modal after delay
+        setTimeout(() => {
+            document.getElementById('congratsModal').style.display = 'block';
+        }, 2000);
+    } else {
+        // Increase moves and continue
+        movesToReenact += 2;
+
+        const progressKey = `${currentOpening}:${currentVariation || 'Main Line'}`;
+        userProgress.movesReached[progressKey] = movesToReenact;
+        saveUserProgress();
+
+        showMessage(`Great! Moving to ${movesToReenact} moves...`);
+
+        setTimeout(() => {
+            startDemonstrationPhase();
+        }, 2000);
     }
 }
 
@@ -2268,17 +2263,63 @@ function restartCurrentLine() {
 
 // Chess board drag functions
 function onDragStart(source, piece, position, orientation) {
-    // Do not allow piece movement during learning
-    return false;
+    // Only allow dragging during reenactment phase
+    if (learningPhase !== 'reenactment') {
+        return false;
+    }
+
+    // Prevent dragging if game is over
+    if (game.game_over()) return false;
+
+    // Only allow dragging pieces of the correct color
+    if ((game.turn() === 'w' && piece.search(/^b/) !== -1) ||
+        (game.turn() === 'b' && piece.search(/^w/) !== -1)) {
+        return false;
+    }
+
+    return true;
 }
 
 function onDrop(source, target) {
-    // Handled by the drag start prevention
-    return 'snapback';
+    // Only process drops during reenactment phase
+    if (learningPhase !== 'reenactment') {
+        return 'snapback';
+    }
+
+    // Get the expected move
+    const expectedMove = openingMoves[currentMoveIndex];
+
+    // Try to make the move
+    const move = game.move({
+        from: source,
+        to: target,
+        promotion: 'q' // Always promote to queen for simplicity
+    });
+
+    // If illegal move, snap back
+    if (move === null) {
+        return 'snapback';
+    }
+
+    // Check if this matches the expected move (support multiple formats)
+    const isCorrect = move.san === expectedMove ||
+                      move.from + move.to === expectedMove ||
+                      move.from + move.to + (move.promotion || '') === expectedMove;
+
+    if (isCorrect) {
+        // Correct move
+        moveSound.play();
+        handleCorrectMove();
+    } else {
+        // Wrong move - undo it
+        game.undo();
+        errorSound.play();
+        handleIncorrectMove();
+        return 'snapback';
+    }
 }
 
 function onSnapEnd() {
-    // Update the board position after the piece snap
     board.position(game.fen());
 }
 
